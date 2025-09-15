@@ -1,41 +1,72 @@
-import { deleteExpense } from "./storage.js";
-import { filterByMonthYear } from "./main.js";
+// js/expenseTable.js
+import {
+  getAllExpenses,
+  getExpensesByMonth,
+  deleteExpense,
+} from "./storage.js";
 
-export function addExpenseToTable(expense) {
-  const tbody = document.querySelector("#expenses-table tbody");
-  const tr = document.createElement("tr");
-
-  tr.innerHTML = `
-    <td>${expense.date}</td>
-    <td>${expense.description}</td>
-    <td>₱${parseFloat(expense.amount).toFixed(2)}</td>
-    <td>${expense.category}</td>
-    <td>${expense.name}</td>
-  `;
-
-  const actionTd = document.createElement("td");
-  const deleteBtn = createDeleteButton(expense.id);
-  actionTd.appendChild(deleteBtn);
-  tr.appendChild(actionTd);
-
-  tbody.appendChild(tr);
+// Timestamp → Date OR string/number → Date
+function toJsDate(d) {
+  if (!d) return new Date();
+  if (typeof d?.toDate === "function") return d.toDate();
+  return new Date(d);
 }
 
-function createDeleteButton(expenseId) {
-  const btn = document.createElement("button");
-  btn.textContent = "Delete";
-  btn.classList.add("delete-btn");
+// Format as YYYY-MM-DD
+function formatYMD(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
-  btn.addEventListener("click", async () => {
-    console.log("Trying to delete:", expenseId); // ✅ debug log
+const fmtPHP = new Intl.NumberFormat("en-PH", {
+  style: "currency",
+  currency: "PHP",
+  minimumFractionDigits: 2,
+});
 
-    if (confirm("Are you sure you want to delete this expense?")) {
-      await deleteExpense(expenseId);
-      console.log("Deleted. Refreshing...");
-      const currentFilter = document.getElementById("month-filter").value;
-      await filterByMonthYear(currentFilter);
+export async function renderExpenseTable({
+  monthISO = null,
+  sortDirection = "desc",
+} = {}) {
+  const tbody = document.getElementById("expense-tbody");
+  if (!tbody) return;
+
+  const expenses = monthISO
+    ? await getExpensesByMonth(monthISO, sortDirection)
+    : await getAllExpenses(sortDirection);
+
+  tbody.innerHTML = "";
+
+  for (const exp of expenses) {
+    const dt = toJsDate(exp.date);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${formatYMD(dt)}</td>
+      <td>${exp.description ?? ""}</td>
+      <td>${fmtPHP.format(Number(exp.amount) || 0)}</td>
+      <td>${exp.category ?? ""}</td>
+      <td>${exp.name ?? ""}</td>
+      <td>
+        <button class="btn red lighten-1 delete-expense" data-id="${exp.id}">
+          Delete
+        </button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  // Delegate delete button clicks
+  tbody.onclick = async (e) => {
+    const btn = e.target.closest(".delete-expense");
+    if (!btn) return;
+    const id = btn.dataset.id;
+    try {
+      await deleteExpense(id);
+      await renderExpenseTable({ monthISO, sortDirection });
+    } catch (err) {
+      console.error("Delete failed:", err);
     }
-  });
-
-  return btn;
+  };
 }

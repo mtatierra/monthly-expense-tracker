@@ -10,124 +10,138 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy, // ✅ add this
+  orderBy,
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const EXPENSES_COLLECTION = "expenses";
 const BUDGETS_COLLECTION = "budgets";
 
-// ✅ Ensure Firestore gets a proper Date/Timestamp
+// Ensure Firestore gets a proper Date/Timestamp for the `date` field
 function normalizeToDate(input) {
   if (!input) return new Date();
+  if (typeof input?.toDate === "function") return input.toDate(); // Timestamp → Date
   if (input instanceof Date) return input;
   if (typeof input === "number") return new Date(input);
-  // accept ISO or YYYY-MM-DD strings
-  return new Date(input);
+  return new Date(input); // handles "YYYY-MM-DD" or ISO
 }
 
-//
-// 🔹 EXPENSE FUNCTIONS
-//
+/* =========================
+ *  EXPENSES
+ * ========================= */
 
-// Save a new expense (normalize date)
+// Create
 export async function saveExpense(expense) {
   try {
     const payload = {
       ...expense,
-      date: normalizeToDate(expense.date), // ✅ important for ordering
+      amount: Number(expense.amount) || 0,
+      date: normalizeToDate(expense.date),
     };
     await addDoc(collection(db, EXPENSES_COLLECTION), payload);
     console.log("Expense saved to Firestore");
   } catch (e) {
     console.error("Error saving expense:", e);
+    throw e;
   }
 }
 
-// Get all expenses (✅ sorted by date: newest first)
-export async function getAllExpenses() {
+// Read all (sorted)
+export async function getAllExpenses(sortDirection = "asc") {
   const q = query(
     collection(db, EXPENSES_COLLECTION),
-    orderBy("date", "asc") // ✅ sorting happens in Firestore
+    orderBy("date", sortDirection) // "asc" | "desc"
   );
   const snapshot = await getDocs(q);
-  return snapshot.docs.map((doc) => ({
-    id: doc.id,
-    ...doc.data(),
-  }));
+  return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
-// Update an existing expense by Firestore ID
+// Read by month (YYYY-MM) using date range filter
+export async function getExpensesByMonth(monthISO, sortDirection = "desc") {
+  if (!monthISO) return getAllExpenses(sortDirection);
+
+  const [y, m] = monthISO.split("-").map(Number);
+  // Use UTC to avoid timezone edge cases
+  const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
+  const end = new Date(Date.UTC(y, m, 1, 0, 0, 0)); // first day of next month
+
+  const q = query(
+    collection(db, EXPENSES_COLLECTION),
+    where("date", ">=", start),
+    where("date", "<", end),
+    orderBy("date", sortDirection)
+  );
+
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// Update
 export async function updateExpense(id, updatedExpense) {
   try {
-    const expenseRef = doc(db, EXPENSES_COLLECTION, id);
+    const ref = doc(db, EXPENSES_COLLECTION, id);
     const payload = {
       ...updatedExpense,
       ...(updatedExpense.date
         ? { date: normalizeToDate(updatedExpense.date) }
         : {}),
+      ...(updatedExpense.amount !== undefined
+        ? { amount: Number(updatedExpense.amount) || 0 }
+        : {}),
     };
-    await updateDoc(expenseRef, payload);
-    console.log("Expense updated in Firestore");
+    await updateDoc(ref, payload);
+    console.log("Expense updated");
   } catch (e) {
     console.error("Error updating expense:", e);
+    throw e;
   }
 }
 
-// Delete an expense by Firestore ID
+// Delete
 export async function deleteExpense(id) {
   try {
-    const expenseRef = doc(db, EXPENSES_COLLECTION, id);
-    await deleteDoc(expenseRef);
-    console.log("Expense deleted from Firestore");
+    await deleteDoc(doc(db, EXPENSES_COLLECTION, id));
+    console.log("Expense deleted");
   } catch (e) {
     console.error("Error deleting expense:", e);
+    throw e;
   }
 }
 
-// Get expenses filtered by user name (✅ and sorted by date)
-export async function getExpensesByUser(userName) {
+// Optional: filtered by user (also sorted)
+export async function getExpensesByUser(userName, sortDirection = "desc") {
   try {
     const q = query(
       collection(db, EXPENSES_COLLECTION),
       where("name", "==", userName),
-      orderBy("date", "desc") // ✅ combine filter + sort
+      orderBy("date", sortDirection)
     );
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
   } catch (e) {
-    console.error("Error fetching user-specific expenses:", e);
+    console.error("Error fetching by user:", e);
     return [];
   }
 }
 
-//
-// 🔹 BUDGET FUNCTIONS
-//
+/* =========================
+ *  BUDGETS
+ * ========================= */
 
 export async function saveMonthlyBudgetToFirestore(budgets) {
-  const budgetPromises = Object.entries(budgets).map(([name, amount]) =>
+  const ops = Object.entries(budgets).map(([name, amount]) =>
     setDoc(doc(db, BUDGETS_COLLECTION, name), { name, amount })
   );
-  try {
-    await Promise.all(budgetPromises);
-    console.log("Budgets saved to Firestore");
-  } catch (e) {
-    console.error("Error saving budgets:", e);
-  }
+  await Promise.all(ops);
 }
 
 export async function getMonthlyBudgetFromFirestore() {
-  const snapshot = await getDocs(collection(db, "budgets"));
+  const snapshot = await getDocs(collection(db, BUDGETS_COLLECTION));
   const data = {};
-  snapshot.forEach((doc) => {
-    const budget = doc.data();
-    const amount = parseFloat(budget.amount);
-    data[budget.name] = isNaN(amount) ? 0 : amount;
+  snapshot.forEach((d) => {
+    const b = d.data();
+    const amt = parseFloat(b.amount);
+    data[b.name] = isNaN(amt) ? 0 : amt;
   });
   data.total = (data.claire || 0) + (data.marbs || 0);
-  console.log("Final budget object:", data);
   return data;
 }

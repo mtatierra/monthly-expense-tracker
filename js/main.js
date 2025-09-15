@@ -1,94 +1,66 @@
-import { addExpenseToTable } from "./expenseTable.js";
-import { updateSummary } from "./summary.js";
-import { setupBudgetForm } from "./budgetForm.js";
-import { saveExpense, getAllExpenses } from "./storage.js";
+// js/main.js
+import { saveExpense } from "./storage.js";
+import { renderExpenseTable } from "./expenseTable.js";
+import { initBudgetForm } from "./budgetForm.js"; // ✅ add this
 
-// Filter function
-export async function filterByMonthYear(selectedMonthYear) {
-  const allExpenses = await getAllExpenses();
+document.addEventListener("DOMContentLoaded", async () => {
+  // ✅ Initialize Materialize selects & labels
+  const selects = document.querySelectorAll("select");
+  M.FormSelect.init(selects);
+  M.updateTextFields();
 
-  const [year, month] = selectedMonthYear.split("-");
+  // ✅ Initialize budget form on page load
+  await initBudgetForm(); // ← put it here
 
-  const filtered = allExpenses.filter((exp) => {
-    const expDate = new Date(exp.date);
-    return (
-      expDate.getFullYear().toString() === year &&
-      String(expDate.getMonth() + 1).padStart(2, "0") === month
-    );
+  const monthInput = document.getElementById("month-filter");
+  const form = document.getElementById("add-expense-form");
+  const statusEl = document.getElementById("form-status-message");
+
+  // Default month = current month (YYYY-MM)
+  if (monthInput && !monthInput.value) {
+    monthInput.value = new Date().toISOString().slice(0, 7);
+  }
+
+  const sortDirection = "desc"; // change to "asc" for oldest-first
+
+  // Initial table render
+  await renderExpenseTable({ monthISO: monthInput?.value, sortDirection });
+
+  // Change month filter
+  monthInput?.addEventListener("change", async () => {
+    await renderExpenseTable({ monthISO: monthInput.value, sortDirection });
   });
 
-  // Clear current table
-  const tbody = document.querySelector("#expenses-table tbody");
-  tbody.innerHTML = "";
+  // Add expense submit
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    statusEl.textContent = "";
 
-  // Add filtered expenses to table
-  filtered.forEach(addExpenseToTable);
+    const date = document.getElementById("date")?.value;
+    const description = document.getElementById("description")?.value?.trim();
+    const amount = document.getElementById("amount")?.value;
+    const category = document.getElementById("category")?.value;
+    const name = document.getElementById("name")?.value;
 
-  // Update summary and charts
-  updateSummary(filtered);
-}
+    if (!date || !description || !amount || !category || !name) {
+      statusEl.textContent = "Please complete all fields.";
+      statusEl.className = "red-text";
+      return;
+    }
 
-const form = document.getElementById("add-expense-form");
+    try {
+      await saveExpense({ date, description, amount, category, name });
+      form.reset();
+      M.updateTextFields();
+      M.FormSelect.init(document.querySelectorAll("select"));
+      statusEl.textContent = "Expense added successfully!";
+      statusEl.className = "green-text";
 
-form.addEventListener("submit", async function (e) {
-  e.preventDefault();
-
-  const expense = {
-    date: document.getElementById("date").value,
-    description: document.getElementById("description").value,
-    amount: parseFloat(document.getElementById("amount").value),
-    category: document.getElementById("category").value,
-    name: document.getElementById("name").value,
-  };
-
-  if (
-    !expense.date ||
-    !expense.description ||
-    !expense.amount ||
-    !expense.category ||
-    !expense.name
-  ) {
-    alert("Please fill in all fields.");
-    return;
-  }
-
-  // Save to Firestore
-  await saveExpense(expense);
-
-  // Re-filter based on currently selected month
-  const currentFilter = document.getElementById("month-filter").value;
-  await filterByMonthYear(currentFilter);
-
-  form.reset();
-
-  // ✅ Fix floating labels after reset
-  if (window.M && M.updateTextFields) {
-    M.updateTextFields();
-  }
-});
-
-window.addEventListener("DOMContentLoaded", async () => {
-  setupBudgetForm();
-
-  // ✅ Fix floating labels after form values are set in budgetForm.js
-  if (window.M && M.updateTextFields) {
-    M.updateTextFields();
-  }
-
-  // Set default to current month
-  const now = new Date();
-  const currentMonthYear = `${now.getFullYear()}-${String(
-    now.getMonth() + 1
-  ).padStart(2, "0")}`;
-
-  const filterElement = document.getElementById("month-filter");
-  filterElement.value = currentMonthYear;
-
-  // Set up filter change listener
-  filterElement.addEventListener("change", async (e) => {
-    await filterByMonthYear(e.target.value);
+      await renderExpenseTable({ monthISO: monthInput.value, sortDirection });
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = "Failed to add expense. Please try again.";
+      statusEl.className = "red-text";
+    }
   });
-
-  // Initially load expenses for current month
-  await filterByMonthYear(currentMonthYear);
 });
